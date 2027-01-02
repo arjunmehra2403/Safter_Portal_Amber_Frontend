@@ -35,6 +35,7 @@ import {
 import { api, download } from "./api";
 import Auth, { Brand } from "./Auth";
 import { Loader, Spinner, useToast } from "./ui";
+import PhotoPicker from "./PhotoPicker";
 
 /* ================= HELPERS ================= */
 
@@ -45,6 +46,8 @@ const when = (d) =>
   });
 
 const cn = (...classes) => classes.filter(Boolean).join(" ");
+const RANK = { High: 0, Medium: 1, Low: 2 };
+const bySeverity = (a, b) => (RANK[a.severity] ?? 3) - (RANK[b.severity] ?? 3);
 
 /* ================= BADGE ================= */
 
@@ -200,14 +203,16 @@ function SectionHeader({ title, description, icon: Icon }) {
 function NewIssue({ meta, onDone }) {
   const [busy, run] = useAction();
   const toast = useToast();
-  const [photoNames, setPhotoNames] = useState([]);
+  const [photos, setPhotos] = useState([]);
 
   function submit(e) {
     e.preventDefault();
 
     const form = e.target;
     const body = new FormData(form);
-    const files = [...form.elements.images.files];
+    const files = photos;
+    body.delete("images");
+    files.forEach((f) => body.append("images", f));
 
     if (files.length > 3 || files.some((f) => f.size > 5 * 1024 * 1024)) {
       return toast("Attach up to 3 photos, 5 MB each.", "error");
@@ -222,13 +227,10 @@ function NewIssue({ meta, onDone }) {
     body.set("occurredAt", date.toISOString());
 
     run(async () => {
-      await api("/issues", {
-        method: "POST",
-        body,
-      });
+      await api("/issues", { method: "POST", body });
 
       form.reset();
-      setPhotoNames([]);
+      setPhotos([]);
       onDone();
     }, "Issue successfully sent to Plant Head");
   }
@@ -249,7 +251,6 @@ function NewIssue({ meta, onDone }) {
           <h3 className="text-sm font-extrabold text-[#102b46]">
             Issue Information
           </h3>
-
           <p className="mt-1 text-xs text-slate-500">
             Fields marked with * are mandatory.
           </p>
@@ -264,7 +265,6 @@ function NewIssue({ meta, onDone }) {
             maxLength="80"
             required
           />
-
           <Field
             label="Employee ID"
             name="employeeId"
@@ -272,14 +272,12 @@ function NewIssue({ meta, onDone }) {
             icon={UserRound}
             maxLength="30"
           />
-
           <Select
             label="Person's Department *"
             name="personDepartment"
             options={meta.DEPARTMENTS}
             required
           />
-
           <Select
             label="Issue Type *"
             name="type"
@@ -287,12 +285,18 @@ function NewIssue({ meta, onDone }) {
             required
           />
 
-          <Select
-            label="Severity *"
-            name="severity"
-            options={meta.SEVERITY}
-            required
-          />
+          {/* SEVERITY - HAMESHA HIGH */}
+          <div className="min-w-0 space-y-2">
+            <span className="text-xs font-bold text-slate-600">Severity</span>
+            <div className="flex h-11 items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 text-sm font-bold text-red-700">
+              <AlertTriangle size={16} />
+              High
+              <span className="ml-auto text-[11px] font-semibold text-red-500">
+                Fixed
+              </span>
+            </div>
+            <input type="hidden" name="severity" value="High" />
+          </div>
 
           <Field
             label="Location / Production Line *"
@@ -302,7 +306,6 @@ function NewIssue({ meta, onDone }) {
             maxLength="120"
             required
           />
-
           <Field
             label="Date and Time *"
             name="occurredAt"
@@ -311,46 +314,12 @@ function NewIssue({ meta, onDone }) {
             required
           />
 
-          {/* PHOTO UPLOAD */}
-
-          <div className="min-w-0 space-y-2">
-            <span className="text-xs font-bold text-slate-600">
-              Photo Evidence (Max 3)
-            </span>
-
-            <label className="flex h-11 cursor-pointer items-center gap-3 overflow-hidden rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 hover:border-[#102b46] hover:bg-slate-50">
-              <ImagePlus size={19} className="shrink-0 text-[#102b46]" />
-
-              <span className="truncate text-xs font-semibold text-slate-500">
-                {photoNames.length
-                  ? `${photoNames.length} photo(s) selected`
-                  : "Choose JPG / PNG images"}
-              </span>
-
-              <input
-                type="file"
-                name="images"
-                accept="image/jpeg,image/png"
-                multiple
-                className="hidden"
-                onChange={(e) =>
-                  setPhotoNames([...e.target.files].map((f) => f.name))
-                }
-              />
-            </label>
-
-            <p className="text-[10px] text-slate-400">
-              Maximum 5 MB per image.
-            </p>
-          </div>
-
-          {/* DESCRIPTION */}
+          <PhotoPicker files={photos} setFiles={setPhotos} />
 
           <label className="block space-y-2 sm:col-span-2">
             <span className="text-xs font-bold text-slate-600">
               Issue Description *
             </span>
-
             <textarea
               name="description"
               rows="4"
@@ -367,7 +336,6 @@ function NewIssue({ meta, onDone }) {
             <ShieldCheck size={14} className="mr-1 inline text-emerald-600" />
             Your report will be forwarded to the Plant Head.
           </p>
-
           <Button icon={Send} busy={busy} type="submit" className="sm:min-w-48">
             Submit Issue
           </Button>
@@ -821,11 +789,13 @@ function Dashboard({ user, logout }) {
 
   const count = (fn) => issues.filter(fn).length;
 
-  const shown = issues.filter((i) =>
-    `${i.number} ${i.personName} ${i.employeeId}`
-      .toLowerCase()
-      .includes(search.toLowerCase()),
-  );
+  const shown = issues
+    .filter((i) =>
+      `${i.number} ${i.personName} ${i.employeeId}`
+        .toLowerCase()
+        .includes(search.toLowerCase()),
+    )
+    .sort(bySeverity);
 
   const tabs = [
     ["home", "Dashboard", LayoutDashboard],
@@ -1139,28 +1109,31 @@ function Dashboard({ user, logout }) {
               </div>
 
               <div className="divide-y divide-slate-100">
-                {issues.slice(0, 5).map((i) => (
-                  <button
-                    key={i._id}
-                    onClick={() => setOpen(i)}
-                    className="flex w-full flex-col items-start justify-between gap-3 p-4 text-left transition hover:bg-slate-50 sm:flex-row sm:items-center"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-extrabold text-[#102b46]">
-                        {i.number}
-                      </p>
+                {[...issues]
+                  .sort(bySeverity)
+                  .slice(0, 5)
+                  .map((i) => (
+                    <button
+                      key={i._id}
+                      onClick={() => setOpen(i)}
+                      className="flex w-full flex-col items-start justify-between gap-3 p-4 text-left transition hover:bg-slate-50 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-[#102b46]">
+                          {i.number}
+                        </p>
 
-                      <p className="mt-1 text-xs text-slate-500">
-                        {i.personName} · {i.type}
-                      </p>
-                    </div>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {i.personName} · {i.type}
+                        </p>
+                      </div>
 
-                    <div className="flex items-center gap-3">
-                      <Badge status={i.status} />
-                      <ChevronRight size={16} className="text-slate-400" />
-                    </div>
-                  </button>
-                ))}
+                      <div className="flex items-center gap-3">
+                        <Badge status={i.status} />
+                        <ChevronRight size={16} className="text-slate-400" />
+                      </div>
+                    </button>
+                  ))}
 
                 {!issues.length && (
                   <div className="p-8 text-center">
